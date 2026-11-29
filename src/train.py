@@ -33,8 +33,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Fine-tune IndoBERT untuk NER PII")
     ap.add_argument("--model", default="indobenchmark/indobert-lite-base-p1")
     ap.add_argument("--output-dir", default="models/pii-ner")
-    ap.add_argument("--dataset", default="grit-id/id_nergrit_corpus")
-    ap.add_argument("--config", default="ner")
+    ap.add_argument("--nergrit-dir", default="data/raw/nergrit",
+                    help="folder arsip NERGrit (lihat src/nergrit.py)")
     ap.add_argument("--synthetic", type=int, default=4000,
                     help="jumlah kalimat sintetis yang ditambahkan (0 = mati)")
     ap.add_argument("--epochs", type=float, default=5.0)
@@ -53,21 +53,26 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 # Data
 # --------------------------------------------------------------------------- #
 
-def load_nergrit(dataset_name: str, config: str):
-    """Muat NERGrit dan petakan tag-nya ke skema PII kita."""
-    from datasets import load_dataset
+def load_nergrit(data_dir: str = "data/raw/nergrit"):
+    """Muat NERGrit dari arsip CoNLL dan petakan tag-nya ke skema PII kita.
 
-    ds = load_dataset(dataset_name, config)
-    names = ds["train"].features["ner_tags"].feature.names
+    Sengaja **tidak** memakai ``load_dataset("grit-id/id_nergrit_corpus")``:
+    repo HF itu hanya berisi dataset script, dan ``datasets>=4.0`` menolaknya
+    dengan "Dataset scripts are no longer supported". Lihat ``src/nergrit.py``.
+    """
+    from datasets import Dataset, DatasetDict
 
-    def convert(ex):
-        ex["ner_tags"] = [LABEL2ID[map_nergrit_tag(names[t])] for t in ex["ner_tags"]]
-        return ex
+    from . import nergrit
 
-    keep = ["tokens", "ner_tags"]
-    ds = ds.map(convert, remove_columns=[c for c in ds["train"].column_names
-                                         if c not in keep])
-    return ds
+    raw = nergrit.load_nergrit(data_dir)
+    return DatasetDict({
+        split: Dataset.from_dict({
+            "tokens": [row["tokens"] for row in rows],
+            "ner_tags": [[LABEL2ID[map_nergrit_tag(t)] for t in row["ner_tags"]]
+                         for row in rows],
+        })
+        for split, rows in raw.items()
+    })
 
 
 def load_synthetic(n: int, seed: int):
@@ -150,7 +155,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         args.model, num_labels=len(LABEL2ID), id2label=ID2LABEL, label2id=LABEL2ID,
     )
 
-    ds = load_nergrit(args.dataset, args.config)
+    ds = load_nergrit(args.nergrit_dir)
     if args.synthetic > 0:
         syn = load_synthetic(args.synthetic, args.seed)
         from datasets import concatenate_datasets
