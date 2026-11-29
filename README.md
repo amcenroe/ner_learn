@@ -64,7 +64,7 @@ torch.ones(1).cuda()   # kalau ini error: wheel tidak punya kernel untuk GPU And
 ## 3. Mulai tanpa GPU dan tanpa training
 
 ```bash
-python -m unittest discover -s tests -t .    # 87 test, murni stdlib
+python -m unittest discover -s tests -t .    # 96 test, murni stdlib
 python -m src.synth --n 4000                 # data sintetis
 ```
 
@@ -174,7 +174,44 @@ benar-benar berguna, bukan sekadar "F1 naik".
 > ternormalisasi, offset bergeser dan semua span tampak meleset. `src/evaluate.py`
 > memperingatkan hal ini lewat `check_alignment()`.
 
-## 7. Evaluasi
+## 7. Soal huruf besar/kecil (STT lowercase)
+
+Keluaran STT biasanya huruf kecil semua, sedangkan NERGrit adalah teks berita
+berkapital. Ini bukan detail sepele—sudah diukur pada NERGrit train:
+
+| Ukuran | NERGrit | STT lowercase |
+|---|---|---|
+| Token berawalan kapital | **24.9%** | 0% |
+| `B-PER` yang berkapital | **99.6%** | – |
+| `B-GPE` yang berkapital | 98.9% | – |
+| `B-LOC` yang berkapital | 86.7% | – |
+
+Artinya kapital hampir merupakan diskriminator sempurna untuk PER: 99.6% entitas
+nama orang diawali huruf besar, sementara hanya 24% token biasa demikian. Kalau
+model dilatih dengan kapital lalu memprediksi teks lowercase, sinyal terkuatnya
+hilang begitu saja.
+
+Solusinya: samakan distribusi, jangan menambal di hilir.
+
+```bash
+python -m src.train --epochs 5 --synthetic 4000 --save-steps 500 --lowercase
+```
+
+`--lowercase` menurunkan seluruh teks (train **dan** validasi) ke huruf kecil,
+sehingga metrik yang keluar mencerminkan kondisi deployment, bukan kondisi ideal.
+
+Yang perlu Anda antisipasi: F1 `PER` akan **turun** dibanding run berkapital. Itu
+bukan kemunduran—itu angka yang jujur. Model berkapital yang mencetak F1 0.90 di
+NERGrit tidak menjanjikan apa pun untuk transkrip Anda.
+
+Cek mismatch pada data Anda sendiri sebelum training:
+
+```python
+from src.casing import compare
+print(compare(teks_nergrit, teks_stt_anda, "NERGrit", "STT saya"))
+```
+
+## 8. Evaluasi
 
 Token-level F1 menyesatkan di sini: satu digit NIK yang lolos hanya terlihat
 sebagai 1/16 kesalahan token, padahal itu kebocoran penuh. Karena itu:
@@ -197,7 +234,7 @@ Yang perlu dilacak berbarengan:
 
 ---
 
-## 8. Tangga belajar
+## 9. Tangga belajar
 
 1. **Baseline regex** (`src/pipeline.py`, `ner=None`) — catat angka leakage-nya.
 2. **Fine-tune IndoBERT-lite di NERGrit** — pelajari BIO, subword alignment,
@@ -211,7 +248,7 @@ Yang perlu dilacak berbarengan:
 
 ---
 
-## 9. Struktur
+## 10. Struktur
 
 ```
 src/
@@ -223,10 +260,10 @@ src/
   pipeline.py    rangkaian ujung-ke-ujung + pembungkus model
   train.py       fine-tune + metrik seqeval
   evaluate.py    entity-level P/R/F1 + leakage rate
-tests/           87 test, tanpa dependensi eksternal
+tests/           96 test, tanpa dependensi eksternal
 ```
 
-## 10. Batasan
+## 11. Batasan
 
 - Data sintetis berbasis template → model akan kuat pada teks seperti formulir
   dan **lemah pada prosa bebas**. Ini keterbatasan nyata, bukan detail.

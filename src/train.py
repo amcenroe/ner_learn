@@ -26,6 +26,7 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
+from .casing import lower_tokens
 from .labels import ENTITY_TYPES, ID2LABEL, LABEL2ID, map_nergrit_tag
 
 
@@ -43,6 +44,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--max-length", type=int, default=256)
     ap.add_argument("--save-steps", type=int, default=500)
     ap.add_argument("--seed", type=int, default=13)
+    ap.add_argument("--lowercase", action="store_true",
+                    help="huruf kecilkan semua teks (wajib kalau STT Anda lowercase)")
     ap.add_argument("--bf16", action="store_true",
                     help="aktifkan bf16 (hanya kalau GPU mendukung)")
     ap.add_argument("--resume", action="store_true")
@@ -85,9 +88,10 @@ def load_synthetic(n: int, seed: int):
                               for r in rows])
 
 
-def make_tokenizer_fn(tokenizer, max_length: int):
+def make_tokenizer_fn(tokenizer, max_length: int, lowercase: bool = False):
     def fn(ex: Dict) -> Dict:
-        enc = tokenizer(ex["tokens"], is_split_into_words=True,
+        tokens = lower_tokens(ex["tokens"]) if lowercase else ex["tokens"]
+        enc = tokenizer(tokens, is_split_into_words=True,
                         truncation=True, max_length=max_length)
         word_ids = enc.word_ids()
         labels: List[int] = []
@@ -163,7 +167,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         print(f"[data] train: {len(ds['train'])} kalimat "
               f"({args.synthetic} sintetis ditambahkan)")
 
-    tok_fn = make_tokenizer_fn(tokenizer, args.max_length)
+    tok_fn = make_tokenizer_fn(tokenizer, args.max_length, lowercase=args.lowercase)
     if not tokenizer.is_fast:
         raise SystemExit(
             f"{args.model} tidak punya tokenizer fast; word_ids() dibutuhkan "
@@ -182,6 +186,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if args.bf16 and not use_bf16:
         print("[warn] bf16 diminta tapi tidak didukung GPU ini -> pakai fp32")
     print(f"[precision] {'bf16' if use_bf16 else 'fp32'}")
+    print(f"[case] lowercase={'ON' if args.lowercase else 'OFF'}")
 
     kwargs: Dict = dict(
         output_dir=args.output_dir,
