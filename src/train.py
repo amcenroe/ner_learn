@@ -27,6 +27,8 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from .casing import lower_tokens
+from .compat import adapt_training_kwargs, estimate_total_steps, pick_key
+from .tokenizer_utils import assert_sane, load_tokenizer, probe
 from .labels import ENTITY_TYPES, ID2LABEL, LABEL2ID, map_nergrit_tag
 
 
@@ -63,17 +65,22 @@ def load_nergrit(data_dir: str = "data/raw/nergrit"):
     repo HF itu hanya berisi dataset script, dan ``datasets>=4.0`` menolaknya
     dengan "Dataset scripts are no longer supported". Lihat ``src/nergrit.py``.
     """
-    from datasets import Dataset, DatasetDict
+    from datasets import Dataset, DatasetDict, Features, Value
+    from datasets import Sequence as HFSequence
 
     from . import nergrit
 
     raw = nergrit.load_nergrit(data_dir)
+    feats = Features({
+        "tokens": HFSequence(Value("string")),
+        "ner_tags": HFSequence(Value("int64")),
+    })
     return DatasetDict({
         split: Dataset.from_dict({
             "tokens": [row["tokens"] for row in rows],
             "ner_tags": [[LABEL2ID[map_nergrit_tag(t)] for t in row["ner_tags"]]
                          for row in rows],
-        })
+        }, features=feats)
         for split, rows in raw.items()
     })
 
@@ -150,11 +157,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = parse_args(argv)
 
     import torch
-    from transformers import (AutoModelForTokenClassification, AutoTokenizer,
+    from transformers import (AutoModelForTokenClassification,
                               DataCollatorForTokenClassification, Trainer,
                               TrainingArguments)
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
     model = AutoModelForTokenClassification.from_pretrained(
         args.model, num_labels=len(LABEL2ID), id2label=ID2LABEL, label2id=LABEL2ID,
     )
@@ -167,6 +173,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         print(f"[data] train: {len(ds['train'])} kalimat "
               f"({args.synthetic} sintetis ditambahkan)")
 
+    # Tokenizer dimuat SETELAH data ada, agar bisa langsung diuji pada teks nyata.
+    tokenizer = load_tokenizer(args.model)
+    sample_tokens = [r["tokens"] for r in ds["train"].select(range(min(50, len(ds["train"]))))]
+    info = probe(tokenizer, sample_tokens)
+    print(f"[tokenizer] {type(tokenizer).__name__} vocab={info['vocab_size']} "
+          f"unk_ratio={info['unk_ratio']:.2%}")
+    assert_sane(tokenizer, sample_tokens)
+
     tok_fn = make_tokenizer_fn(tokenizer, args.max_length, lowercase=args.lowercase)
     if not tokenizer.is_fast:
         raise SystemExit(
@@ -176,7 +190,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ds = ds.map(tok_fn, batched=False,
                 remove_columns=list(ds["train"].column_names))
 
-    collator = DataCollatorForTokenClassification(tokenizer=tokenizer)
+    # transformers 5.x bisa mengganti `tokenizer` -> `processing_class` di collator
+    try:
+        collator = DataCollatorForTokenClassification(tokenizer=tokenizer)
+    except TypeError:
+        collator = DataCollatorForTokenClassification(processing_class=tokenizer)
 
     import evaluate as hf_evaluate
     metric = hf_evaluate.load("seqeval")
@@ -206,11 +224,21 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         report_to=[],
         load_best_model_at_end=False,
     )
-    # transformers 4.46 mengganti nama evaluation_strategy -> eval_strategy
+    # Sesuaikan dengan signature versi transformers yang terpasang.
+    # 4.46: evaluation_strategy -> eval_strategy
+    # 5.x : warmup_ratio dihapus
     sig = inspect.signature(TrainingArguments.__init__).parameters
-    eval_key = "eval_strategy" if "eval_strategy" in sig else "evaluation_strategy"
-    kwargs[eval_key] = "steps"
+    accepted = set(sig)
+    eval_key = pick_key(accepted, "eval_strategy", "evaluation_strategy")
+    if eval_key:
+        kwargs[eval_key] = "steps"
     kwargs["eval_steps"] = args.save_steps
+
+    total_steps = estimate_total_steps(len(ds["train"]), args.batch_size, args.epochs)
+    kwargs, notes = adapt_training_kwargs(kwargs, accepted, total_steps)
+    for line in notes:
+        print(f"[args] {line}")
+    print(f"[args] total langkah diperkirakan: {total_steps}")
 
     trainer_kwargs: Dict = dict(
         model=model,

@@ -56,8 +56,25 @@ def _rank(sp: Span) -> tuple:
 
 
 def resolve_overlaps(spans: Iterable[Span]) -> List[Span]:
-    """Kembalikan daftar span tanpa tumpang tindih, urut berdasarkan posisi."""
-    ordered = sorted(spans, key=_rank, reverse=True)
+    """Kembalikan daftar span tanpa tumpang tindih, urut berdasarkan posisi.
+
+    Aturan khusus: span regex yang **terkandung sepenuhnya** di dalam span model
+    berlabel SAMA akan dibuang. Tanpa ini, kode pos yang ditangkap regex
+    (`ADDR`, prioritas tinggi) akan membunuh span alamat utuh dari model,
+    sehingga recall alamat jatuh ke level kode pos saja (terukur: 0.27).
+    """
+    items = list(spans)
+    for sp in list(items):
+        if sp.source != "regex":
+            continue
+        for other in items:
+            if (other.source != "regex" and other.label == sp.label
+                    and other.start <= sp.start and other.end >= sp.end
+                    and other.length > sp.length):
+                items.remove(sp)
+                break
+
+    ordered = sorted(items, key=_rank, reverse=True)
     kept: List[Span] = []
     for sp in ordered:
         if any(sp.overlaps(k) for k in kept):

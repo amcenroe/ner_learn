@@ -7,6 +7,10 @@ Proyek ini sengaja **tidak** bertumpu pada satu model. Alasannya ada di bawah.
 
 ---
 
+> **Dokumentasi lapangan:** semua temuan terukur, jebakan versi library, dan
+> prosedur menjalankan ada di **[docs/PLAYBOOK.md](docs/PLAYBOOK.md)** — baca itu
+> sebelum mulai.
+
 ## 1. Kenapa bukan "satu model saja"
 
 Teks STT punya sifat yang merusak model NER yang dilatih di teks Wikipedia:
@@ -64,7 +68,7 @@ torch.ones(1).cuda()   # kalau ini error: wheel tidak punya kernel untuk GPU And
 ## 3. Mulai tanpa GPU dan tanpa training
 
 ```bash
-python -m unittest discover -s tests -t .    # 96 test, murni stdlib
+python -m unittest discover -s tests -t .    # 117 test, murni stdlib
 python -m src.synth --n 4000                 # data sintetis
 ```
 
@@ -260,7 +264,7 @@ src/
   pipeline.py    rangkaian ujung-ke-ujung + pembungkus model
   train.py       fine-tune + metrik seqeval
   evaluate.py    entity-level P/R/F1 + leakage rate
-tests/           96 test, tanpa dependensi eksternal
+tests/           117 test, tanpa dependensi eksternal
 ```
 
 ## 11. Batasan

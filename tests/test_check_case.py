@@ -3,6 +3,7 @@
 import unittest
 
 from src.check_case import cased_examples, count_cased, find_cased_in_ids
+from src.tokenizer_utils import unk_ratio
 
 
 class _StubTokenizer:
@@ -15,6 +16,21 @@ class _StubTokenizer:
 
     def convert_ids_to_tokens(self, ids):
         return [self.mapping.get(i) for i in ids]
+
+
+class TestUnkRatio(unittest.TestCase):
+    def test_half(self):
+        self.assertEqual(unk_ratio([[1, 2, 3], [1, 1, 4]], 1), 0.5)
+
+    def test_none(self):
+        self.assertEqual(unk_ratio([[5, 6]], 1), 0.0)
+
+    def test_all_unk_is_flagged(self):
+        # inilah kondisi yang membuat training 5 epoch sia-sia
+        self.assertEqual(unk_ratio([[1, 1, 1]], 1), 1.0)
+
+    def test_empty(self):
+        self.assertEqual(unk_ratio([], 1), 0.0)
 
 
 class TestCountCased(unittest.TestCase):

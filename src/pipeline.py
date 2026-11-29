@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence
 
+from .labels import ENTITY_TYPES, STRUCTURED_TYPES
 from .mask import mask_text
 from .normalize import normalize_text
 from .regex_pii import find_regex_spans, resolve_spoken_emails
@@ -75,7 +76,13 @@ class NERRunner:
             return []
         spans: List[Span] = []
         for ent in self.pipe(text):
-            label = MODEL_LABEL_MAP.get(str(ent["entity_group"]).upper())
+            raw = str(ent["entity_group"]).upper()
+            # Model hasil fine-tune kita memakai skema label yang sama
+            # (PER/ADDR/LOC/DOB/...). Peta alias hanya untuk label asing.
+            if raw in ENTITY_TYPES:
+                label = raw
+            else:
+                label = MODEL_LABEL_MAP.get(raw)
             if label is None:
                 continue
             if ent["score"] < threshold:
@@ -92,15 +99,29 @@ def mask_transcript(
     threshold: float = 0.5,
     style: str = "typed",
     digit_run_min: int = 3,
+    lowercase: bool = False,
     extra_spans: Optional[Sequence[Span]] = None,
 ) -> MaskResult:
-    """Samarkan semua PII dalam satu transkrip."""
+    """Samarkan semua PII dalam satu transkrip.
+
+    ``lowercase=True`` WAJIB dipakai kalau model dilatih dengan ``--lowercase``
+    (kasus STT huruf kecil). Kalau tidak, model menerima teks berkapital yang
+    tidak pernah ia lihat saat training, dan hasilnya memburuk tanpa error.
+    """
     normalized = resolve_spoken_emails(normalize_text(text, digit_run_min=digit_run_min))
+    if lowercase:
+        normalized = normalized.lower()
 
     spans: List[Span] = []
     spans += find_regex_spans(normalized)
     if ner is not None:
-        spans += ner.predict(normalized, threshold=threshold)
+        # Tipe terstruktur (NIK/PHONE/EMAIL/BANKACC/NPWP) jadi milik regex.
+        # Model hanya dipakai untuk yang tidak punya format: PER/ADDR/LOC/DOB.
+        # Terukur: membiarkan model ikut menebak tipe terstruktur menurunkan
+        # precision NIK 1.00 -> 0.87 dan PHONE 1.00 -> 0.74.
+        model_spans = [sp for sp in ner.predict(normalized, threshold=threshold)
+                       if sp.label not in STRUCTURED_TYPES]
+        spans += model_spans
     if extra_spans:
         spans += list(extra_spans)
 

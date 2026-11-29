@@ -104,23 +104,36 @@ def check_lowered(ds) -> bool:
 
 def check_model_input(tokenizer, ds, *, split: str = "train", n: int = 300,
                       max_length: int = 256, lowercase: bool = True) -> List[str]:
-    """Tahap 3: apa yang benar-benar diterima model setelah tokenisasi."""
-    from .train import make_tokenizer_fn
+    """Tahap 3: apa yang benar-benar diterima model setelah tokenisasi.
+
+    Sengaja **tidak** memakai ``Dataset.map``: pada sebagian kombinasi
+    datasets/pyarrow, menulis ulang kolom tag string gagal dengan
+    ``ArrowInvalid``. Yang diuji di sini hanya representasi token, jadi
+    tokenizer dipanggil langsung.
+    """
+    from .casing import lower_tokens
+    from .tokenizer_utils import MAX_UNK_RATIO, unk_ratio
 
     print(f"== Tahap 3: input model ({split}, {n} kalimat) ==")
-    subset = ds[split].select(range(min(n, len(ds[split]))))
-    tok_fn = make_tokenizer_fn(tokenizer, max_length, lowercase=lowercase)
-    enc = subset.map(tok_fn, batched=False)
+    rows_in = ds[split]["tokens"][:min(n, len(ds[split]))]
+    if lowercase:
+        rows_in = [lower_tokens(toks) for toks in rows_in]
+    if not rows_in:
+        print("  [warn] tidak ada contoh")
+        return ["<kosong>"]
 
-    rows = enc["input_ids"]
-    # Diagnostik struktur: kalau ini bukan list-of-int, error decode akan muncul nanti
-    if rows and not isinstance(rows[0][0], int):
-        print(f"  [warn] struktur input_ids tak terduga: "
-              f"{type(rows[0][0]).__name__} di dalam {type(rows[0]).__name__}")
-        print(f"         contoh: {rows[0][:2]}")
-        return ["<struktur-tidak-terduga>"]
+    enc = tokenizer([list(t) for t in rows_in], is_split_into_words=True,
+                    truncation=True, max_length=max_length)
+    input_rows = enc["input_ids"]
 
-    bad = find_cased_in_ids(tokenizer, rows)
+    ratio = unk_ratio(input_rows, int(tokenizer.unk_token_id or 0))
+    print(f"  vocab={tokenizer.vocab_size}  unk_ratio={ratio:.1%}")
+    if ratio > MAX_UNK_RATIO:
+        print(f"  GAGAL: {ratio:.0%} token menjadi [UNK]; tokenizer rusak, "
+              f"bukan soal huruf besar/kecil.")
+        return ["<unk-ratio-tinggi>"]
+
+    bad = find_cased_in_ids(tokenizer, input_rows)
     if bad:
         print(f"  GAGAL: masih ada token berkapital -> {bad}")
     else:
@@ -144,21 +157,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="keluar dengan kode 1 kalau masih ada huruf besar")
     args = ap.parse_args(argv)
 
-    from datasets import Dataset, DatasetDict
-    from transformers import AutoTokenizer
+    from datasets import Dataset, DatasetDict, Features, Value
+    from datasets import Sequence as HFSequence
 
     from .nergrit import load_nergrit as _load_raw
+    from .tokenizer_utils import load_tokenizer
 
     raw = _load_raw(args.nergrit_dir)
+    feats = Features({
+        "tokens": HFSequence(Value("string")),
+        "ner_tags": HFSequence(Value("string")),
+    })
     ds = DatasetDict({
         split: Dataset.from_dict({
             "tokens": [r["tokens"] for r in rows],
             "ner_tags": [r["ner_tags"] for r in rows],
-        })
+        }, features=feats)
         for split, rows in raw.items()
     })
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    tokenizer = load_tokenizer(args.model)
 
     check_raw(ds)
     if not check_lowered(ds):

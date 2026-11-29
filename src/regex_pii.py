@@ -56,6 +56,7 @@ _POSTAL_CUE_RE = re.compile(
 
 _PLATE_CUE_RE = re.compile(
     r"(?:plat|nopol|nomor\s*politik)\s*(?:nomor|nomer)?\s*"
+    r"(?:saya|aku|ku|andaku)?\s*"
     r"([A-Za-z]{1,2}\s?\d{1,4}\s?[A-Za-z]{1,3})",
     re.IGNORECASE,
 )
