@@ -1,0 +1,7 @@
+# PyTorch sengaja tidak dipin di sini — pilih wheel sesuai GPU (lihat README).
+transformers>=4.46
+datasets>=2.19
+evaluate>=0.4.2
+seqeval>=1.2.2
+accelerate>=0.33
+numpy>=1.26

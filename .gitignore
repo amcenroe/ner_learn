@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+models/
+data/synthetic/*.jsonl
+data/raw/*
+!data/raw/.gitkeep
+*.jsonl
+!data/eval.jsonl
